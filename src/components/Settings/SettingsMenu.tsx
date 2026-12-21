@@ -1,0 +1,132 @@
+import { useEffect, useId, useRef, useState } from 'react'
+import type { GraphicsSettings, Quality } from '../../hooks/useGraphicsSettings'
+import { FpsMeter } from './FpsMeter'
+
+const QUALITY_OPTIONS: { value: Quality; label: string }[] = [
+  { value: 'low', label: 'Léger' },
+  { value: 'medium', label: 'Équilibré' },
+  { value: 'high', label: 'Réaliste' },
+]
+
+function QualityPicker({
+  value,
+  onChange,
+  label,
+  disabled,
+}: {
+  value: Quality
+  onChange: (q: Quality) => void
+  label: string
+  disabled?: boolean
+}) {
+  return (
+    <div className="segmented" role="radiogroup" aria-label={label} aria-disabled={disabled}>
+      {QUALITY_OPTIONS.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="radio"
+          aria-checked={value === o.value}
+          className={value === o.value ? 'is-active' : undefined}
+          disabled={disabled}
+          onClick={() => onChange(o.value)}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+interface Props {
+  settings: GraphicsSettings
+  onChange: (patch: Partial<GraphicsSettings>) => void
+}
+
+/** Menu des fonctionnalités graphiques (en haut à droite), avec le compteur FPS. */
+export function SettingsMenu({ settings, onChange }: Props) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const panelId = useId()
+
+  // Fermeture au clic à l'extérieur et avec Échap.
+  useEffect(() => {
+    if (!open) return
+    const onPointer = (e: PointerEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointer)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onPointer)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  return (
+    <div className="settings" ref={rootRef}>
+      <div className="settings__bar">
+        <FpsMeter />
+        <button
+          type="button"
+          className={`settings__toggle${open ? ' is-open' : ''}`}
+          aria-expanded={open}
+          aria-controls={panelId}
+          aria-label="Réglages graphiques"
+          onClick={() => setOpen((o) => !o)}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              d="M4 7h10M18 7h2M4 17h4M12 17h8"
+            />
+            <circle cx="16" cy="7" r="2.2" fill="none" stroke="currentColor" strokeWidth="1.8" />
+            <circle cx="10" cy="17" r="2.2" fill="none" stroke="currentColor" strokeWidth="1.8" />
+          </svg>
+        </button>
+      </div>
+
+      {open && (
+        <div className="settings__panel" id={panelId} role="dialog" aria-label="Réglages graphiques">
+          <section className="settings__section">
+            <div className="settings__row">
+              <span className="settings__label">Nuages</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.cloudsEnabled}
+                className={`switch${settings.cloudsEnabled ? ' is-on' : ''}`}
+                onClick={() => onChange({ cloudsEnabled: !settings.cloudsEnabled })}
+              >
+                <span className="switch__thumb" />
+                <span className="visually-hidden">{settings.cloudsEnabled ? 'Désactiver' : 'Activer'} les nuages</span>
+              </button>
+            </div>
+            {settings.cloudsEnabled && (
+              <QualityPicker
+                label="Détail des nuages"
+                value={settings.clouds}
+                onChange={(clouds) => onChange({ clouds })}
+              />
+            )}
+          </section>
+
+          <section className="settings__section">
+            <div className="settings__row">
+              <span className="settings__label">Mer</span>
+            </div>
+            <QualityPicker label="Détail de la mer" value={settings.ocean} onChange={(ocean) => onChange({ ocean })} />
+          </section>
+
+          <p className="settings__hint">« Réaliste » demande nettement plus au processeur graphique.</p>
+        </div>
+      )}
+    </div>
+  )
+}
