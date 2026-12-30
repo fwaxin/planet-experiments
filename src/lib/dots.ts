@@ -2,7 +2,6 @@ import { feature } from 'topojson-client'
 import type { GeometryCollection, Topology } from 'topojson-specification'
 import type { Polygon, MultiPolygon, Position } from 'geojson'
 import landTopology from 'world-atlas/land-110m.json'
-import { latLngToVector3 } from './geo'
 
 type Ring = Position[]
 
@@ -13,8 +12,6 @@ interface IndexedPolygon {
   maxLng: number
   maxLat: number
 }
-
-const DEG = 180 / Math.PI
 
 /**
  * Les anneaux qui traversent l'antiméridien sautent de +180° à -180°, ce qui
@@ -176,33 +173,4 @@ export function maskSampler(mask: HTMLCanvasElement) {
     const py = Math.min(height - 1, Math.max(0, Math.floor(((90 - lat) / 180) * height)))
     return pixels[(py * width + px) * 4] / 255
   }
-}
-
-const gridCache = new Map<number, Float32Array>()
-
-/**
- * Positions (x, y, z sur la sphère unité) des points des continents : alignés sur
- * les parallèles (rangées décalées d'une demi-maille, comme un nid d'abeille), à
- * espacement constant, filtrés par le masque des terres.
- */
-export function computeGridDots(rows: number): Float32Array {
-  const cached = gridCache.get(rows)
-  if (cached) return cached
-  const isLand = maskSampler(getLandMask())
-  const positions: number[] = []
-  const v = latLngToVector3(0, 0)
-
-  for (let r = 0; r < rows; r++) {
-    const lat = 90 - ((r + 0.5) / rows) * 180
-    const n = Math.max(1, Math.round(2 * rows * Math.cos(lat / DEG)))
-    for (let i = 0; i < n; i++) {
-      const lng = -180 + ((i + (r % 2) * 0.5) / n) * 360
-      if (isLand(lat, lng) < 0.5) continue
-      latLngToVector3(lat, lng, 1, v)
-      positions.push(v.x, v.y, v.z)
-    }
-  }
-  const layout = new Float32Array(positions)
-  gridCache.set(rows, layout)
-  return layout
 }

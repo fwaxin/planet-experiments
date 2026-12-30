@@ -9,6 +9,8 @@ import { frameLocations, latLngToVector3, slerpUnit } from '../../lib/geo'
 export interface FocusRequest extends LatLng {
   /** Change à chaque demande pour pouvoir recentrer sur la même ville. */
   nonce: number
+  /** Distance de la caméra au centre du globe ; inchangée si absente. */
+  distance?: number
 }
 
 interface Props {
@@ -25,6 +27,8 @@ const INITIAL_VIEW: LatLng = { lat: 38, lng: 12 }
 /** Au repos, on vise un peu au sud : le point visé apparaît au-dessus du centre du globe (partie visible). */
 const LOOK_BELOW_DEG = 12
 const ANIM_SPEED = 2.6
+/** Amortissement de la rotation, par image à 60 images/s. */
+const DAMPING = 0.08
 /** Étalement (rad) au-delà duquel on ne cherche plus à tout faire tenir (points derrière la planète). */
 const MAX_SPREAD = 1.35
 /** Marge d'altitude pour inclure le sommet des arcs dans le cadrage. */
@@ -112,10 +116,15 @@ export function CameraRig({ locations, focus, layout, home }: Props) {
 
   // Recentrage explicite sur une étape.
   useEffect(() => {
-    if (focus) targetDir.current = latLngToVector3(focus.lat, focus.lng, 1)
+    if (!focus) return
+    targetDir.current = latLngToVector3(focus.lat, focus.lng, 1)
+    if (focus.distance) targetDist.current = focus.distance
   }, [focus])
 
-  useFrame((_, delta) => {
+  useFrame(({ controls }, delta) => {
+    // OrbitControls amortit par image : on ramène l'inertie à une durée fixe, quelle que soit la cadence.
+    if (controls) (controls as unknown as { dampingFactor: number }).dampingFactor = 1 - (1 - DAMPING) ** (delta * 60)
+
     const k = 1 - Math.exp(-Math.min(delta, 0.1) * ANIM_SPEED)
 
     // Décalage du globe à l'écran.
@@ -142,17 +151,24 @@ export function CameraRig({ locations, focus, layout, home }: Props) {
       distance += (dist - distance) * k
     }
     camera.position.copy(current.multiplyScalar(distance))
-  })
+    // Après OrbitControls (-1), avant les nuages (0) : ils sont calculés hors écran
+    // et doivent voir la caméra définitive de l'image.
+  }, -0.5)
 
   return (
     <OrbitControls
       makeDefault
       enablePan={false}
       enableDamping
-      dampingFactor={0.08}
+      dampingFactor={DAMPING}
+      // Proportionnelle à l'altitude : de près, le sol suit le pointeur au lieu de filer.
       rotateSpeed={0.45}
+      onChange={(e) => {
+        const controls = e?.target
+        if (controls) controls.rotateSpeed = 0.45 * Math.min(1, (camera.position.length() - 1) / 0.8)
+      }}
       zoomSpeed={0.6}
-      minDistance={1.5}
+      minDistance={1.18}
       maxDistance={8}
       onStart={() => {
         // L'utilisateur reprend la main : on interrompt le recadrage.

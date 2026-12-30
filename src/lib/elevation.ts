@@ -3,7 +3,7 @@
  * noir = niveau de la mer, blanc = plus hauts sommets / calottes glaciaires).
  * Source : données topographiques de la NASA, via l'exemple du paquet three-globe.
  */
-import { blurWrapped } from './dots'
+import { blurWrapped, getLandMask, maskSampler } from './dots'
 
 const URL =`${import.meta.env.BASE_URL}textures/earth-topology.png`
 
@@ -30,6 +30,50 @@ export const RELIEF_LIFT = 0.022
 
 /** Le sol en relief (option de test) monte à cette fraction de la hauteur des points. */
 export const GROUND_RELIEF = 0.8
+
+/** Mailles du sol en longitude (deux fois moins en latitude). */
+export const GROUND_SEGMENTS = 512
+
+/**
+ * Hauteur exacte du sol affiché (0 à 1, avant RELIEF_LIFT) : même calcul que le shader
+ * du sol aux sommets de son maillage, puis interpolation entre eux. Un objet posé à
+ * cette hauteur touche le sol, y compris là où il redescend vers la mer.
+ */
+export function groundSampler(elevation: Elevation): (lat: number, lng: number) => number {
+  const relief = maskSampler(elevation.reliefCanvas)
+  const land = maskSampler(getLandMask())
+  const columns = GROUND_SEGMENTS
+  const rows = GROUND_SEGMENTS / 2
+  const cell = 360 / columns
+  // Un sommet tombe entre quatre pixels : même moyenne que le filtrage du GPU.
+  const between = (sample: typeof relief, lat: number, lng: number, pixel: number) => {
+    const west = lng - pixel < -180 ? lng - pixel + 360 : lng - pixel
+    return (
+      (sample(lat + pixel, west) + sample(lat + pixel, lng + pixel) + sample(lat - pixel, west) + sample(lat - pixel, lng + pixel)) / 4
+    )
+  }
+  const heights = new Float32Array((columns + 1) * (rows + 1))
+  for (let j = 0; j <= rows; j++) {
+    for (let i = 0; i <= columns; i++) {
+      const lat = 90 - j * cell
+      const lng = (i % columns) * cell - 180
+      heights[j * (columns + 1) + i] =
+        GROUND_RELIEF * Math.sqrt(between(relief, lat, lng, 180 / RELIEF_W)) * between(land, lat, lng, 180 / getLandMask().width)
+    }
+  }
+  return (lat, lng) => {
+    const x = (lng + 180) / cell
+    const y = (90 - lat) / cell
+    const i = Math.min(columns - 1, Math.max(0, Math.floor(x)))
+    const j = Math.min(rows - 1, Math.max(0, Math.floor(y)))
+    const fx = x - i
+    const fy = y - j
+    const at = (dx: number, dy: number) => heights[(j + dy) * (columns + 1) + i + dx]
+    const top = at(0, 0) + (at(1, 0) - at(0, 0)) * fx
+    const bottom = at(0, 1) + (at(1, 1) - at(0, 1)) * fx
+    return top + (bottom - top) * fy
+  }
+}
 
 /**
  * Hauteur (0 à 1, avant RELIEF_LIFT) d'un objet posé sur les continents : celle du
@@ -95,3 +139,6 @@ export function loadElevation(): Promise<Elevation> {
   })
   return promise
 }
+
+/** Échelle d'un marqueur : réduit de près, pour ne pas envahir l'écran au zoom maximal. */
+export const markerScale = (cameraDistance: number) => Math.min(1, cameraDistance / 0.5)
