@@ -53,7 +53,8 @@ function Marker({ place, indexes, isStart }: MarkerProps) {
     <group ref={groupRef} position={position}>
       <mesh>
         <circleGeometry args={[0.011, 24]} />
-        <meshBasicMaterial color={color} toneMapped={false} />
+        {/* Transparent : dessiné après les points du sol, qui sinon passeraient devant. */}
+        <meshBasicMaterial color={color} transparent toneMapped={false} />
       </mesh>
       <mesh ref={ringRef} position-z={0.0005}>
         <ringGeometry args={[0.012, 0.0155, 40]} />

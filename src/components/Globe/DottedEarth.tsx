@@ -7,7 +7,7 @@ import { getCoastMask, getShoreMask, getLandMask } from '../../lib/dots'
 import { GROUND_RELIEF, GROUND_SEGMENTS, loadElevation, RELIEF_LIFT } from '../../lib/elevation'
 import { GLOBE_RADIUS } from '../../lib/geo'
 import { DotField } from './DotField'
-import { createDotUniforms, DOT_GLSL, dotLod, syncDotUniforms } from './dotShading'
+import { createDotUniforms, DOT_GLSL, dotLod, RELIEF_FADE_GLSL, syncDotUniforms } from './dotShading'
 import { usePalette } from './palettes'
 import { CLOUD_INNER, CLOUD_OUTER, CLOUD_UV_GLSL, cloudShadowRange, cloudUniforms, syncCloudUniforms } from './cloudMap'
 import { SUN_VIEW_DIR, THEME } from './theme'
@@ -22,11 +22,12 @@ const oceanVertex = /* glsl */ `
   varying vec3 vWorldPos;
   varying vec3 vWorldNormal;
   varying vec2 vUv;
+  ${RELIEF_FADE_GLSL}
   void main() {
     vUv = uv;
     float land = texture2D(uLandMask, uv).r;
     float h = sqrt(texture2D(uReliefMap, uv).r) * land;
-    vec3 pos = position * (1.0 + h * uGroundLift);
+    vec3 pos = position * (1.0 + h * uGroundLift * reliefFade(normalize(position)));
     vec4 world = modelMatrix * vec4(pos, 1.0);
     vWorldPos = world.xyz;
     vWorldNormal = normalize(mat3(modelMatrix) * normal);
@@ -299,10 +300,12 @@ const oceanFragment = /* glsl */ `
     if (land > 0.01) {
       vec3 Nh = reliefNormal(N0);
       vec3 ground = mix(uLand, uAccent * 0.02, 0.85) * (0.55 + 0.6 * diffuse) * hillshade(N0, Nh);
-      // Là où les points sont plus fins que l'écran, le sol prend leur teinte moyenne.
+      // Là où les points sont plus fins que l'écran, ou pas encore éclos près du bord,
+      // le sol prend leur teinte moyenne : les terres restent pleines jusqu'à l'horizon.
       float facing = max(dot(N0, V), 0.0);
-      float blend = (1.0 - dotVisibility(facing, distance(cameraPosition, vWorldPos))) * smoothstep(0.12, 0.6, facing);
-      ground += dotColor(N0, Nh, V, uSunDir) * 0.28 * blend;
+      float bloomed = smoothstep(0.12, 0.6, facing);
+      float blend = 1.0 - dotVisibility(facing, distance(cameraPosition, vWorldPos)) * bloomed;
+      ground += dotColor(N0, Nh, V, uSunDir) * mix(0.1, 0.28, bloomed) * blend;
       color += ground * land;
     }
     // Sous les nuages, la lumière directe baisse (l'éclairage ambiant reste).
@@ -325,7 +328,15 @@ function globeTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
 }
 
 /** Sphère (océan réaliste, sol en relief) + continents en points qui apparaissent. */
-export function DottedEarth({ oceanQuality, cloudShadows }: { oceanQuality: Quality; cloudShadows: boolean }) {
+interface Props {
+  oceanQuality: Quality
+  cloudShadows: boolean
+  /** Grille resserrée autour des frontières. */
+  denseBorders: boolean
+  onDenseReady: () => void
+}
+
+export function DottedEarth({ oceanQuality, cloudShadows, denseBorders, onDenseReady }: Props) {
   const palette = usePalette()
   const oceanLevel = QUALITY_LEVEL[oceanQuality]
   const oceanDefines = useMemo(() => ({ OCEAN_Q: oceanLevel }), [oceanLevel])
@@ -464,7 +475,7 @@ export function DottedEarth({ oceanQuality, cloudShadows }: { oceanQuality: Qual
           defines={oceanDefines}
         />
       </mesh>
-      <DotField elevation={elevation} />
+      <DotField elevation={elevation} dense={denseBorders} onDenseReady={onDenseReady} />
     </group>
   )
 }

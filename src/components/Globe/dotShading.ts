@@ -27,6 +27,18 @@ export function dotLod(camera: THREE.Camera, height: number, pixelRatio: number)
 }
 
 /**
+ * Part du relief conservée selon l'angle de vue. Le relief est très exagéré : de profil,
+ * au bord du globe, il dépasserait dans l'atmosphère, calculée pour une sphère lisse, et
+ * semblerait transparent. Il s'aplatit donc en approchant du bord.
+ * n : direction du point (sphère unité), partagée par le sol et les points.
+ */
+export const RELIEF_FADE_GLSL = /* glsl */ `
+  float reliefFade(vec3 n) {
+    return smoothstep(0.04, 0.42, dot(n, normalize(cameraPosition - n)));
+  }
+`
+
+/**
  * Couleur des points, partagée avec le sol : quand ils deviennent trop fins pour
  * l'écran, le sol prend leur teinte moyenne au lieu d'un moiré.
  */
