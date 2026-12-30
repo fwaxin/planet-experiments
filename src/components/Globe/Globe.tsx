@@ -1,5 +1,5 @@
 import { Canvas } from '@react-three/fiber'
-import { Suspense, useMemo } from 'react'
+import { Suspense, useCallback, useMemo, useState } from 'react'
 import type { GraphicsSettings } from '../../hooks/useGraphicsSettings'
 import type { Stop } from '../../hooks/useItinerary'
 import type { TrackedFlight } from '../../hooks/useFlightTracking'
@@ -8,6 +8,7 @@ import type { LatLng } from '../../lib/geo'
 import type { AirTraffic as Traffic, TrafficPlane } from '../../flights'
 import { AirTraffic } from './AirTraffic'
 import { Atmosphere } from './Atmosphere'
+import { Borders } from './Borders'
 import { CameraRig, type FocusRequest } from './CameraRig'
 import { CityMarkers } from './CityMarkers'
 import { Clouds } from './Clouds'
@@ -40,6 +41,9 @@ export function Globe({ stops, flight, traffic, onSelectPlane, focus, layout, ho
     if (!firstFix) return stops.map((s) => s.place)
     return route ? [route.origin, firstFix, route.destination] : [firstFix]
   }, [stops, firstFix, route])
+  const borders = graphics.bordersEnabled ? graphics.borders : null
+  const [denseReady, setDenseReady] = useState(false)
+  const onDenseReady = useCallback(() => setDenseReady(true), [])
   return (
     <Canvas
       camera={{ fov: 45, near: 0.1, far: 200, position: [0, 0, layout.distance] }}
@@ -54,7 +58,8 @@ export function Globe({ stops, flight, traffic, onSelectPlane, focus, layout, ho
       {/* Couleurs : palette Ambre (valeur par défaut de PaletteContext). */}
       <Suspense fallback={null}>
         <Sky />
-        <DottedEarth oceanQuality={graphics.ocean} cloudShadows={graphics.cloudsEnabled} />
+        <DottedEarth oceanQuality={graphics.ocean} cloudShadows={graphics.cloudsEnabled} denseBorders={borders === 'dense'} onDenseReady={onDenseReady} />
+        <Borders style={borders} denseReady={denseReady} />
         {graphics.cloudsEnabled && <Clouds quality={graphics.clouds} />}
         <Atmosphere />
         <CityMarkers stops={stops} />

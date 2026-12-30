@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
-import type { GraphicsSettings, Quality } from '../../hooks/useGraphicsSettings'
+import type { BorderStyle, GraphicsSettings, Quality } from '../../hooks/useGraphicsSettings'
 import { FRAME_RATES } from '../../lib/frameRate'
 import { getTargetRate, subscribeTargetRate } from '../../lib/frameStats'
 import { FpsMeter } from './FpsMeter'
@@ -8,6 +8,12 @@ const QUALITY_OPTIONS: { value: Quality; label: string }[] = [
   { value: 'low', label: 'Léger' },
   { value: 'medium', label: 'Équilibré' },
   { value: 'high', label: 'Réaliste' },
+]
+
+const BORDER_OPTIONS: { value: BorderStyle; label: string }[] = [
+  { value: 'beads', label: 'Perles' },
+  { value: 'grid', label: 'Grille' },
+  { value: 'dense', label: 'Dense' },
 ]
 
 const RATE_OPTIONS: { value: GraphicsSettings['frameRate']; label: string }[] = [
@@ -135,6 +141,30 @@ export function SettingsMenu({ settings, onChange }: Props) {
               value={settings.ocean}
               onChange={(ocean) => onChange({ ocean })}
             />
+          </section>
+
+          <section className="settings__section">
+            <div className="settings__row">
+              <span className="settings__label">Frontières</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.bordersEnabled}
+                className={`switch${settings.bordersEnabled ? ' is-on' : ''}`}
+                onClick={() => onChange({ bordersEnabled: !settings.bordersEnabled })}
+              >
+                <span className="switch__thumb" />
+                <span className="visually-hidden">{settings.bordersEnabled ? 'Masquer' : 'Afficher'} les frontières</span>
+              </button>
+            </div>
+            {settings.bordersEnabled && (
+              <Picker
+                options={BORDER_OPTIONS}
+                label="Style des frontières"
+                value={settings.borders}
+                onChange={(borders) => onChange({ borders })}
+              />
+            )}
           </section>
 
           <section className="settings__section">

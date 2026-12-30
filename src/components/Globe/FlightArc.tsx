@@ -78,7 +78,8 @@ export function FlightArc({ from, to }: Props) {
       <group ref={headRef}>
         <mesh>
           <sphereGeometry args={[0.008, 12, 12]} />
-          <meshBasicMaterial color="white" toneMapped={false} />
+          {/* Transparent : dessiné après les points du sol, qui sinon passeraient devant. */}
+          <meshBasicMaterial color="white" transparent toneMapped={false} />
         </mesh>
         <sprite scale={[0.09, 0.09, 1]}>
           <spriteMaterial

@@ -55,7 +55,8 @@ function AirportMarker({ airport, color }: { airport: Airport; color: string }) 
     <group ref={groupRef} position={position} quaternion={quaternion}>
       <mesh>
         <circleGeometry args={[0.009, 24]} />
-        <meshBasicMaterial color={color} toneMapped={false} />
+        {/* Transparent : dessiné après les points du sol, qui sinon passeraient devant. */}
+        <meshBasicMaterial color={color} transparent toneMapped={false} />
       </mesh>
       <Html zIndexRange={[5, 0]} style={{ pointerEvents: 'none' }}>
         <div ref={labelRef} className="marker-label">

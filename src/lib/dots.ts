@@ -97,6 +97,12 @@ function buildPolygons(): IndexedPolygon[] {
         if (lat < minLat) minLat = lat
         if (lat > maxLat) maxLat = lat
       }
+      // Le contour déroulé a pu glisser d'un tour (Eurasie) : ses trous (mer
+      // Caspienne) doivent le suivre, sinon ils tombent à côté et sont comblés.
+      for (const hole of rings.slice(1)) {
+        const turns = hole[0][0] < minLng ? 1 : hole[0][0] > maxLng ? -1 : 0
+        for (const position of hole) position[0] += turns * 360
+      }
       polygons.push({ rings, minLng, minLat, maxLng, maxLat })
     }
   }

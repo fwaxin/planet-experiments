@@ -33,7 +33,8 @@ export function UserMarker({ position }: { position: LatLng }) {
     <group ref={groupRef} position={pos}>
       <mesh>
         <circleGeometry args={[0.006, 20]} />
-        <meshBasicMaterial color="white" toneMapped={false} />
+        {/* Transparent : dessiné après les points du sol, qui sinon passeraient devant. */}
+        <meshBasicMaterial color="white" transparent toneMapped={false} />
       </mesh>
       <mesh ref={ringRef} position-z={0.0005}>
         <ringGeometry args={[0.007, 0.0095, 32]} />
