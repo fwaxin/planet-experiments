@@ -1,5 +1,7 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { GraphicsSettings, Quality } from '../../hooks/useGraphicsSettings'
+import { FRAME_RATES } from '../../lib/frameRate'
+import { getTargetRate, subscribeTargetRate } from '../../lib/frameStats'
 import { FpsMeter } from './FpsMeter'
 
 const QUALITY_OPTIONS: { value: Quality; label: string }[] = [
@@ -8,27 +10,31 @@ const QUALITY_OPTIONS: { value: Quality; label: string }[] = [
   { value: 'high', label: 'Réaliste' },
 ]
 
-function QualityPicker({
+const RATE_OPTIONS: { value: GraphicsSettings['frameRate']; label: string }[] = [
+  { value: 'auto', label: 'Auto' },
+  ...FRAME_RATES.map((value) => ({ value, label: String(value) })),
+]
+
+function Picker<T extends string | number>({
+  options,
   value,
   onChange,
   label,
-  disabled,
 }: {
-  value: Quality
-  onChange: (q: Quality) => void
+  options: { value: T; label: string }[]
+  value: T
+  onChange: (value: T) => void
   label: string
-  disabled?: boolean
 }) {
   return (
-    <div className="segmented" role="radiogroup" aria-label={label} aria-disabled={disabled}>
-      {QUALITY_OPTIONS.map((o) => (
+    <div className="segmented" role="radiogroup" aria-label={label}>
+      {options.map((o) => (
         <button
           key={o.value}
           type="button"
           role="radio"
           aria-checked={value === o.value}
           className={value === o.value ? 'is-active' : undefined}
-          disabled={disabled}
           onClick={() => onChange(o.value)}
         >
           {o.label}
@@ -48,6 +54,7 @@ export function SettingsMenu({ settings, onChange }: Props) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const panelId = useId()
+  const targetRate = useSyncExternalStore(subscribeTargetRate, getTargetRate)
 
   // Fermeture au clic à l'extérieur et avec Échap.
   useEffect(() => {
@@ -109,7 +116,8 @@ export function SettingsMenu({ settings, onChange }: Props) {
               </button>
             </div>
             {settings.cloudsEnabled && (
-              <QualityPicker
+              <Picker
+                options={QUALITY_OPTIONS}
                 label="Détail des nuages"
                 value={settings.clouds}
                 onChange={(clouds) => onChange({ clouds })}
@@ -121,10 +129,28 @@ export function SettingsMenu({ settings, onChange }: Props) {
             <div className="settings__row">
               <span className="settings__label">Mer</span>
             </div>
-            <QualityPicker label="Détail de la mer" value={settings.ocean} onChange={(ocean) => onChange({ ocean })} />
+            <Picker
+              options={QUALITY_OPTIONS}
+              label="Détail de la mer"
+              value={settings.ocean}
+              onChange={(ocean) => onChange({ ocean })}
+            />
           </section>
 
-          <p className="settings__hint">« Réaliste » demande nettement plus au processeur graphique.</p>
+          <section className="settings__section">
+            <div className="settings__row">
+              <span className="settings__label">Fluidité</span>
+              {settings.frameRate === 'auto' && <span className="settings__value">{targetRate} images/s</span>}
+            </div>
+            <Picker
+              options={RATE_OPTIONS}
+              label="Images par seconde"
+              value={settings.frameRate}
+              onChange={(frameRate) => onChange({ frameRate })}
+            />
+          </section>
+
+          <p className="settings__hint">« Réaliste » et 120 images par seconde sollicitent davantage le processeur graphique et la batterie.</p>
         </div>
       )}
     </div>

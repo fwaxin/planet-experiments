@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import { QUALITY_LEVEL, type Quality } from '../../hooks/useGraphicsSettings'
 import { GLOBE_RADIUS } from '../../lib/geo'
 import { CLOUD_INNER, CLOUD_OUTER, CLOUD_UV_GLSL, cloudUniforms, setCloudQuality, stepClouds, syncCloudUniforms } from './cloudMap'
+import { CloudPass, type CloudLight } from './cloudPass'
 import { usePalette } from './palettes'
 import { SUN_VIEW_DIR, THEME } from './theme'
 
@@ -14,13 +15,11 @@ import { SUN_VIEW_DIR, THEME } from './theme'
 // la palette (chaud), ombres et dessous éclairés par l'atmosphère (froids),
 // voile atmosphérique vers le bord du disque.
 //
-// Trois niveaux (QUALITY) :
+// Trois niveaux :
 // 0. léger : peu de pas, auto-ombrage simplifié ;
 // 1. équilibré : auto-ombrage selon la profondeur et le côté soleil ;
-// 2. réaliste : plus de pas, vraie marche de lumière vers le soleil, bords
-//    effilochés par un bruit 3D fin, diffusion vers l'avant (liseré argenté),
-//    effet « powder » (bords ensoleillés plus sombres), diffusion multiple
-//    approchée au cœur des nuages.
+// 2. réaliste : volume sculpté par un bruit 3D, calculé hors écran à
+//    demi-résolution et accumulé d'une image à l'autre (cloudPass.ts).
 const vertex = /* glsl */ `
   varying vec3 vWorldPos;
   void main() {
@@ -37,7 +36,6 @@ const fragment = /* glsl */ `
   uniform vec3 uSunCol;
   uniform vec3 uAmbient;
   uniform vec3 uHaze;
-  uniform float uTime;
   varying vec3 vWorldPos;
 
   ${CLOUD_UV_GLSL}
@@ -51,21 +49,6 @@ const fragment = /* glsl */ `
     return vec2(-b - h, -b + h);
   }
 
-  float hash3(vec3 p) {
-    p = fract(p * 0.3183099 + 0.1);
-    p *= 17.0;
-    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-  }
-  float noise3(vec3 p) {
-    vec3 i = floor(p);
-    vec3 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(mix(hash3(i), hash3(i + vec3(1,0,0)), f.x), mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x), f.y),
-      mix(mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x), mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x), f.y),
-      f.z);
-  }
-
   // Densité en un point : la colonne est pleine de la base jusqu'au sommet.
   float density(vec3 p, out float hf, out float top) {
     float r = length(p);
@@ -73,14 +56,6 @@ const fragment = /* glsl */ `
     hf = (r - uInner) / (uOuter - uInner);
     top = cloudTop(n);
     float d = smoothstep(0.0, 0.18, top - hf) * smoothstep(-0.05, 0.08, hf);
-  #if QUALITY == 2
-    // Bords effilochés : un bruit 3D fin ronge le nuage là où il est peu dense.
-    if (d > 0.0 && d < 0.85) {
-      vec3 q = p * 260.0 + vec3(uTime * 0.05, 0.0, -uTime * 0.04);
-      float wisp = noise3(q) * 0.65 + noise3(q * 2.3) * 0.35;
-      d = clamp(d - (1.0 - d) * wisp * 0.6, 0.0, 1.0);
-    }
-  #endif
     return d;
   }
 
@@ -88,12 +63,6 @@ const fragment = /* glsl */ `
     p = fract(p * vec2(123.34, 456.21));
     p += dot(p, p + 45.32);
     return fract(p.x * p.y);
-  }
-
-  // Fonction de phase de Henyey-Greenstein (diffusion selon l'angle).
-  float hg(float c, float g) {
-    float g2 = g * g;
-    return (1.0 - g2) / (12.566 * pow(1.0 + g2 - 2.0 * g * c, 1.5));
   }
 
   void main() {
@@ -128,13 +97,8 @@ const fragment = /* glsl */ `
 
   #if QUALITY == 0
     const int STEPS = 5;
-  #elif QUALITY == 1
-    const int STEPS = 7;
   #else
-    const int STEPS = 16;
-    float cosSun = dot(rd, uSunDir);
-    // Deux lobes : liseré argenté vers l'avant + rétrodiffusion douce.
-    float phase = mix(hg(cosSun, 0.6), hg(cosSun, -0.25), 0.6) * 12.566;
+    const int STEPS = 7;
   #endif
     float dt = (t1 - t0) / float(STEPS);
   #if QUALITY == 0
@@ -155,26 +119,10 @@ const fragment = /* glsl */ `
       float d = density(p, hf, top);
       if (d > 0.01) {
         float height = clamp(hf / max(top, 0.05), 0.0, 1.0);
-      #if QUALITY == 2
-        // Marche de lumière : épaisseur de nuage traversée vers le soleil.
-        float od = 0.0;
-        for (int j = 1; j <= 3; j++) {
-          float hs, ts;
-          od += density(p + uSunDir * (0.004 * float(j * j)), hs, ts) * float(j);
-        }
-        float beer = exp(-od * 0.9);
-        // Powder : les bords tournés vers le soleil, peu denses, diffusent moins.
-        float powder = 1.0 - exp(-d * 4.0);
-        float shade = mix(beer, beer * powder * 2.0, 0.5) * sunSide;
-        // Diffusion multiple approchée : le cœur des nuages n'est jamais noir.
-        vec3 ms = uSunCol * 0.18 * day * (1.0 - beer) * height;
-        vec3 col = uAmbient * mix(0.5, 1.05, height) + uSunCol * shade * day * phase * mix(0.6, 1.0, height) + ms;
-      #else
         // Auto-ombrage : la lumière du soleil s'atténue en s'enfonçant sous le
         // sommet du nuage, et plus encore sur la face opposée au soleil.
         float shade = exp(-max(top - hf, 0.0) * 3.0) * sunSide;
         vec3 col = uAmbient * mix(0.55, 1.0, height) + uSunCol * shade * day * mix(0.55, 1.0, height);
-      #endif
         // Bords fins : plus translucides, teintés par l'atmosphère.
         col = mix(uAmbient * 1.6, col, smoothstep(0.0, 0.5, d));
         float absorb = d * dt * 110.0;
@@ -204,8 +152,82 @@ const tmp = new THREE.Color()
 
 /** Nuages volumétriques autour de la planète. */
 export function Clouds({ quality }: { quality: Quality }) {
+  return quality === 'high' ? <RealisticClouds /> : <SimpleClouds level={QUALITY_LEVEL[quality]} />
+}
+
+const displayFragment = /* glsl */ `
+  uniform sampler2D uClouds;
+  void main() {
+    vec4 c = texelFetch(uClouds, ivec2(gl_FragCoord.xy), 0);
+    if (c.a < 0.002) discard;
+    // Hautes lumières compressées en douceur : les sommets gardent leur modelé.
+    vec3 col = c.rgb / c.a;
+    col = 1.0 - exp(-col);
+    gl_FragColor = vec4(col, 1.0);
+    #include <colorspace_fragment>
+    gl_FragColor = vec4(gl_FragColor.rgb * c.a, c.a);
+  }
+`
+
+/** Niveau réaliste : le maillage affiche l'image calculée par CloudPass, ce qui
+ * garde l'ordre de profondeur avec les arcs et les marqueurs. */
+function RealisticClouds() {
   const palette = usePalette()
-  const level = QUALITY_LEVEL[quality]
+  const materialRef = useRef<THREE.ShaderMaterial>(null)
+  const passRef = useRef<CloudPass | null>(null)
+  const uniforms = useMemo(() => ({ uClouds: { value: null as THREE.Texture | null } }), [])
+  const light = useMemo<CloudLight>(
+    () => ({
+      sunDir: new THREE.Vector3(),
+      sun: new THREE.Color(),
+      ambient: new THREE.Color(),
+      haze: new THREE.Color(),
+    }),
+    [],
+  )
+
+  useEffect(() => {
+    setCloudQuality(QUALITY_LEVEL.high)
+    return () => {
+      passRef.current?.dispose()
+      passRef.current = null
+    }
+  }, [])
+
+  useFrame(({ camera, clock, gl }) => {
+    const u = materialRef.current?.uniforms
+    if (!u) return
+    stepClouds(gl, clock.elapsedTime)
+    light.sunDir.copy(SUN_VIEW_DIR).applyQuaternion(camera.quaternion)
+    // Blanc naturel : soleil à peine réchauffé par la palette, ombres gris-bleu.
+    light.sun.set(palette.glowWarm).lerp(white, 0.82).multiplyScalar(1.1)
+    light.ambient.set(palette.atmosphere).lerp(tmp.set('#8fa3bd'), 0.6).multiplyScalar(0.42)
+    light.haze.copy(sky).lerp(tmp.set(palette.atmosphere), 0.5).multiplyScalar(1.2)
+    passRef.current ??= new CloudPass(gl)
+    u.uClouds.value = passRef.current.render(gl, camera as THREE.PerspectiveCamera, clock.elapsedTime, light)
+  })
+
+  return (
+    <mesh renderOrder={2}>
+      <sphereGeometry args={[CLOUD_OUTER * GLOBE_RADIUS, 96, 48]} />
+      <shaderMaterial
+        ref={materialRef}
+        vertexShader={vertex}
+        fragmentShader={displayFragment}
+        uniforms={uniforms}
+        transparent
+        depthWrite={false}
+        blending={THREE.CustomBlending}
+        blendSrc={THREE.OneFactor}
+        blendDst={THREE.OneMinusSrcAlphaFactor}
+      />
+    </mesh>
+  )
+}
+
+/** Niveaux léger et équilibré : raymarching direct dans la scène. */
+function SimpleClouds({ level }: { level: number }) {
+  const palette = usePalette()
   const materialRef = useRef<THREE.ShaderMaterial>(null)
   const uniforms = useMemo(
     () => ({
@@ -216,7 +238,6 @@ export function Clouds({ quality }: { quality: Quality }) {
       uSunCol: { value: new THREE.Color() },
       uAmbient: { value: new THREE.Color() },
       uHaze: { value: new THREE.Color() },
-      uTime: { value: 0 },
     }),
     [],
   )
@@ -230,7 +251,6 @@ export function Clouds({ quality }: { quality: Quality }) {
     const u = materialRef.current?.uniforms
     if (!u) return
     syncCloudUniforms(u)
-    u.uTime.value = clock.elapsedTime
     ;(u.uSunDir.value as THREE.Vector3).copy(SUN_VIEW_DIR).applyQuaternion(camera.quaternion)
     // Couleurs de la scène (valeurs linéaires, volontairement sous le blanc pur
     // pour ne pas écraser les points) : soleil chaud, ombres froides.

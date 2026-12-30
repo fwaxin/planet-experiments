@@ -100,3 +100,24 @@ export function buildArcPoints(from: LatLng, to: LatLng, segments = 96): THREE.V
   }
   return points
 }
+
+/** Cap initial (degrés depuis le nord) du grand cercle qui mène de `a` à `b`. */
+export function bearing(a: LatLng, b: LatLng): number {
+  const dLng = (b.lng - a.lng) * DEG
+  const y = Math.sin(dLng) * Math.cos(b.lat * DEG)
+  const x =
+    Math.cos(a.lat * DEG) * Math.sin(b.lat * DEG) - Math.sin(a.lat * DEG) * Math.cos(b.lat * DEG) * Math.cos(dLng)
+  return (Math.atan2(y, x) / DEG + 360) % 360
+}
+
+/** Point atteint en partant de `from` au cap donné, après `km` sur le grand cercle. */
+export function travel(from: LatLng, heading: number, km: number): LatLng {
+  const d = km / EARTH_RADIUS_KM
+  const lat1 = from.lat * DEG
+  const lat2 = Math.asin(Math.sin(lat1) * Math.cos(d) + Math.cos(lat1) * Math.sin(d) * Math.cos(heading * DEG))
+  const dLng = Math.atan2(
+    Math.sin(heading * DEG) * Math.sin(d) * Math.cos(lat1),
+    Math.cos(d) - Math.sin(lat1) * Math.sin(lat2),
+  )
+  return { lat: lat2 / DEG, lng: ((from.lng + dLng / DEG + 540) % 360) - 180 }
+}

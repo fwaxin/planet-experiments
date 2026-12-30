@@ -7,11 +7,13 @@ export const SUN_VIEW_DIR = new THREE.Vector3(-0.55, 0.6, 0.6).normalize()
 export const THEME = {
   /** Couleur d'accent de la planète (continents en points, halo). */
   accent: '#e2fea8',
-  ocean: '#04070a',
-  oceanDeep: '#020305',
+  /** Eau du large : fonds moyens, puis grands fonds. */
+  ocean: '#0a2342',
+  oceanDeep: '#040f22',
   land: '#0a0d0b',
-  /** Eau avancée : hauts-fonds, reflet du ciel aux angles rasants, écume. */
-  oceanShallow: '#0d2f30',
+  /** Hauts-fonds (turquoise), ciel reflété par la mer, ciel des nuages, écume. */
+  oceanShallow: '#1a6470',
+  oceanSky: '#1b3a60',
   sky: '#1a2a2c',
   foam: '#e8f5e0',
   /** Reflet du soleil sur l'eau. */

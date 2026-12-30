@@ -8,16 +8,17 @@ export interface Palette {
   accent: string
   /** Teinte des points vers le bord du globe et côté ombre (dégradé). */
   shade: string
-  /** Halo atmosphérique 3D (couleur déjà à sa luminosité finale). */
+  /** Lumière bleutée de l'atmosphère sur les nuages (couleur déjà à sa luminosité finale). */
   atmosphere: string
   /** Teinte de l'eau (hauts-fonds) ; l'océan et le reflet du ciel en prennent une pointe. */
   water: string
-  /** Contour de la planète : côté soleil (chaud) et côté opposé (froid). */
+  /** Teinte du soleil sur les nuages. */
   glowWarm: string
-  glowCool: string
-  /** Brouillard du fond : deux teintes très sombres. */
-  fogA: string
-  fogB: string
+  /** Liseré de l'atmosphère à la limite du jour et de la nuit. */
+  dusk: string
+  /** Voie lactée : centre et bords (teintes très sombres). */
+  galaxyWarm: string
+  galaxyCold: string
   arcFrom: string
   arcTo: string
   /** Marqueur de départ. */
@@ -28,7 +29,7 @@ export interface Palette {
 
 /**
  * Teinte retenue : ambre doré qui vire au rose vers le bord et dans l'ombre,
- * halo et contour bleus (contraste chaud/froid), arcs magenta → blanc.
+ * atmosphère bleue (contraste chaud/froid), arcs magenta → blanc.
  */
 export const AMBER: Palette = {
   id: 'amber',
@@ -36,11 +37,11 @@ export const AMBER: Palette = {
   accent: '#ffc97a',
   shade: '#ff5f8a',
   atmosphere: '#24467f',
-  water: '#0d2f30',
+  water: '#1a6470',
   glowWarm: '#ffb27a',
-  glowCool: '#3d6bd6',
-  fogA: '#1b1238',
-  fogB: '#0a2433',
+  dusk: '#ff7a45',
+  galaxyWarm: '#4a3d46',
+  galaxyCold: '#262d55',
   arcFrom: '#ff5fd2',
   arcTo: '#ffffff',
   start: '#7fe7ff',

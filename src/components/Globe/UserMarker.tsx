@@ -1,7 +1,7 @@
 import { useFrame } from '@react-three/fiber'
 import { use, useLayoutEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
-import { loadElevation, markerRadius } from '../../lib/elevation'
+import { loadElevation, markerRadius, markerScale } from '../../lib/elevation'
 import type { LatLng } from '../../lib/geo'
 import { latLngToVector3 } from '../../lib/geo'
 
@@ -22,7 +22,8 @@ export function UserMarker({ position }: { position: LatLng }) {
     groupRef.current?.lookAt(pos.clone().multiplyScalar(2))
   }, [pos])
 
-  useFrame(({ clock }) => {
+  useFrame(({ clock, camera }) => {
+    groupRef.current?.scale.setScalar(markerScale(camera.position.distanceTo(pos)))
     const t = (clock.elapsedTime % PULSE_SECONDS) / PULSE_SECONDS
     ringRef.current?.scale.setScalar(1 + t * 3)
     if (ringMat.current) ringMat.current.opacity = (1 - t) * 0.6

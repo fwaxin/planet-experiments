@@ -4,7 +4,7 @@ import { use, useLayoutEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import type { Place } from '../../geo'
 import type { Stop } from '../../hooks/useItinerary'
-import { loadElevation, markerRadius } from '../../lib/elevation'
+import { loadElevation, markerRadius, markerScale } from '../../lib/elevation'
 import { latLngToVector3 } from '../../lib/geo'
 import { usePalette } from './palettes'
 
@@ -37,6 +37,7 @@ function Marker({ place, indexes, isStart }: MarkerProps) {
   }, [position])
 
   useFrame(({ clock, camera }) => {
+    groupRef.current?.scale.setScalar(markerScale(camera.position.distanceTo(position)))
     const t = (clock.elapsedTime % PULSE_SECONDS) / PULSE_SECONDS
     ringRef.current?.scale.setScalar(1 + t * 2.4)
     if (ringMat.current) ringMat.current.opacity = (1 - t) * 0.9

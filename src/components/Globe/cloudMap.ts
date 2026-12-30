@@ -8,6 +8,9 @@ export const CLOUD_OUTER = 1.032
  * Carte des nuages, calculée sur le GPU dans des textures équirectangulaires :
  * la couche nuageuse et les ombres portées n'ont plus qu'à la lire.
  * Canal rouge : hauteur du sommet du nuage (0 = ciel clair, 1 = haut de la couche).
+ * Au niveau réaliste, le rouge est une couverture (le volume est sculpté ensuite
+ * par un bruit 3D, voir cloudPass.ts), le vert le type de nuage (0 = nappe basse,
+ * 1 = tour convective) et le bleu le voile de cirrus.
  *
  * Les nuages sont réellement transportés par le vent (advection) : une texture
  * de « coordonnées d'origine » est déplacée à chaque image le long d'un champ de
@@ -24,18 +27,21 @@ export const CLOUD_OUTER = 1.032
  */
 
 /** Par niveau de détail (léger, équilibré, réaliste) : taille de la carte, nombre
- * de bandes (une par image), finesse du bruit et taille du champ d'advection. */
+ * de bandes (une par image), finesse du bruit, taille du champ d'advection, durée
+ * d'un cycle d'advection (s : chaque jeu de coordonnées repart de zéro une fois par
+ * cycle, les deux étant décalés d'un demi-cycle), force de la spirale (cyclones,
+ * dépressions) et seuils de couverture entre lesquels l'ombre portée apparaît. */
 const LEVELS = [
-  { w: 512, h: 256, strips: 4, baseOct: 4, detailOct: 2, flowW: 256, flowH: 128 },
-  { w: 1024, h: 512, strips: 8, baseOct: 5, detailOct: 3, flowW: 512, flowH: 256 },
-  { w: 2048, h: 1024, strips: 16, baseOct: 6, detailOct: 4, flowW: 1024, flowH: 512 },
+  { w: 512, h: 256, strips: 4, baseOct: 4, detailOct: 2, flowW: 256, flowH: 128, period: 150, spiral: [4, 2.6], shadow: [0.05, 0.5] },
+  { w: 1024, h: 512, strips: 8, baseOct: 5, detailOct: 3, flowW: 512, flowH: 256, period: 150, spiral: [4, 2.6], shadow: [0.05, 0.5] },
+  // Le détail fin vient du bruit 3D : la carte ne porte que les grandes formes.
+  { w: 2048, h: 1024, strips: 16, baseOct: 5, detailOct: 3, flowW: 512, flowH: 256, period: 80, spiral: [3.4, 2.2], shadow: [0.25, 0.8] },
 ]
 let level = 1
 const cfg = () => LEVELS[level]
 
-/** Durée d'un cycle d'advection (s) : chaque jeu de coordonnées repart de zéro
- * une fois par cycle, les deux étant décalés d'un demi-cycle. */
-const FLOW_PERIOD = 150
+/** Seuils de couverture de l'ombre portée, au niveau courant. */
+export const cloudShadowRange = () => cfg().shadow
 
 /** Uniforms partagés par tous les shaders qui lisent les nuages. */
 export const cloudUniforms = {
@@ -63,10 +69,16 @@ export const CLOUD_UV_GLSL = /* glsl */ `
   vec2 cloudUv(vec3 n) {
     return vec2(atan(n.z, n.x) / 6.2831853 + 0.5, asin(clamp(n.y, -1.0, 1.0)) / 3.1415927 + 0.5);
   }
-  // Hauteur du sommet du nuage au-dessus d'une direction (0 à 1).
-  float cloudTop(vec3 n) {
+  vec4 cloudMap(vec3 n) {
     vec2 uv = cloudUv(n);
+    return mix(texture2D(uCloudA, uv), texture2D(uCloudB, uv), uCloudMix);
+  }
+  // Hauteur du sommet du nuage au-dessus d'une direction (0 à 1).
+  float cloudTopUv(vec2 uv) {
     return mix(texture2D(uCloudA, uv).r, texture2D(uCloudB, uv).r, uCloudMix);
+  }
+  float cloudTop(vec3 n) {
+    return cloudTopUv(cloudUv(n));
   }
 `
 
@@ -241,8 +253,30 @@ const bakeFragment = /* glsl */ `
     vec3 warp = vec3(fbm(q * 2.2 + vec3(seed, t * 0.004, 0.0), 3), fbm(q * 2.2 + vec3(5.2, seed, t * 0.003), 3), 0.0) - 0.5;
     float base = fbm(q * 4.0 + vec3(warp.xy * 1.5, t * 0.003 + seed), BASE_OCT);
     float detail = fbm(q * 17.0 + vec3(warp.xy * 3.0, t * 0.008), DETAIL_OCT);
+  #if MAP_LEVEL == 2
+    return base + (detail - 0.5) * 0.4;
+  #else
     return base + (detail - 0.5) * 0.35;
+  #endif
   }
+
+  // Éléments secondaires, à fondre eux aussi entre les deux jeux de coordonnées :
+  // lus dans un seul, ils sauteraient quand celui-ci repart de zéro. Le fondu se
+  // fait après les seuils, pour garder leur contraste à mi-parcours.
+  float clumps(vec3 q) {
+    return smoothstep(0.45, 0.8, noise(q * 22.0 + vec3(uTime * 0.01, 0.0, 0.0)));
+  }
+  #if MAP_LEVEL == 2
+  float popcornArea(vec3 q) {
+    return smoothstep(0.42, 0.68, noise(q * 3.5 + 11.0));
+  }
+  float towers(vec3 q) {
+    return smoothstep(0.35, 0.75, noise(q * 5.0 + 31.0));
+  }
+  float veil(vec3 n, vec3 q, float extra) {
+    return smoothstep(0.5, 0.72, fbm(mix(n, q, 0.5) * vec3(5.0, 9.0, 5.0) + 57.0, 4) + max(extra, 0.0) * 0.5);
+  }
+  #endif
 
   void main() {
     vec3 n = dirFromUv(vUv);
@@ -261,7 +295,7 @@ const bakeFragment = /* glsl */ `
       float d = acos(clamp(dot(n, c), -1.0, 1.0));
       if (d > r * 3.0 || env <= 0.0) continue;
       float x = d / r;
-      look = rotAxis(look, c, -hemi * env * (tc ? 4.0 : 2.6) * exp(-x * x * 1.6));
+      look = rotAxis(look, c, -hemi * env * (tc ? SPIRAL_TC : SPIRAL) * exp(-x * x * 1.6));
     }
     vec2 luv = uvFromDir(look);
     vec3 qa = normalize(look + texture2D(uFlowA, luv).xyz);
@@ -307,18 +341,37 @@ const bakeFragment = /* glsl */ `
       }
     }
 
+  #if MAP_LEVEL == 2
+    // Bandes nuageuses enroulées dans les systèmes, séparées par des éclaircies.
+    float bands = mix(noise(qa * 13.0 + 7.0), noise(qb * 13.0 + 7.0), uFlowMix);
+    extra *= mix(0.2, 1.35, smoothstep(0.25, 0.65, bands));
+  #endif
+
     // Circulation générale : ZCIT, anticyclones subtropicaux dégagés, ciel un
     // peu plus chargé aux hautes latitudes.
     float itcz = exp(-pow((lat - 0.09) / 0.07, 2.0));
-    float clumps = noise(qa * 22.0 + vec3(uTime * 0.01, 0.0, 0.0));
-    extra += itcz * (0.05 + 0.12 * smoothstep(0.45, 0.8, clumps));
+    extra += itcz * (0.05 + 0.12 * mix(clumps(qa), clumps(qb), uFlowMix));
     float al = abs(lat);
     extra -= 0.09 * exp(-pow((al - 0.5) / 0.12, 2.0));
     extra += 0.02 * smoothstep(0.8, 1.1, al) - 0.05 * smoothstep(1.25, 1.5, al);
     // La couverture respire lentement.
     float cover = 0.5 + (noise(n * 2.5 + vec3(0.0, 0.0, uTime * 0.01)) - 0.5) * 0.06;
     float top = smoothstep(cover, cover + 0.2, shape + extra);
+  #if MAP_LEVEL == 2
+    // Couverture progressive : le bruit 3D fragmente les zones intermédiaires.
+    top = smoothstep(cover - 0.045, cover + 0.22, shape + extra);
+    // Épaisseur inégale au sein d'une même masse.
+    top *= mix(0.55, 1.0, smoothstep(0.25, 0.7, noise(look * 24.0 + 3.0) * 0.6 + noise(look * 55.0) * 0.4));
+    // Champs de petits cumulus, par régions.
+    float popcorn = smoothstep(0.5, 0.85, noise(look * 75.0 + vec3(0.0, uTime * 0.02, 0.0)));
+    top = max(top, popcorn * 0.6 * mix(popcornArea(qa), popcornArea(qb), uFlowMix));
+    float type = clamp(mix(towers(qa), towers(qb), uFlowMix) * 0.6 + itcz * 0.5 + max(extra, 0.0) * 1.6, 0.0, 1.0);
+    // Cirrus : longs voiles, plus fréquents autour des systèmes et du jet.
+    float cirrus = mix(veil(n, qa, extra), veil(n, qb, extra), uFlowMix);
+    gl_FragColor = vec4(top, type, cirrus, 1.0);
+  #else
     gl_FragColor = vec4(top, 0.0, 0.0, 1.0);
+  #endif
   }
 `
 
@@ -326,6 +379,8 @@ function makeMapTarget() {
   return new THREE.WebGLRenderTarget(cfg().w, cfg().h, {
     depthBuffer: false,
     generateMipmaps: false,
+    // 16 bits au niveau réaliste : pas de paliers dans les dégradés de couverture.
+    type: level === 2 ? THREE.HalfFloatType : THREE.UnsignedByteType,
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
     wrapS: THREE.RepeatWrapping,
@@ -386,7 +441,13 @@ function setup(gl: THREE.WebGLRenderer) {
       uFlowB: { value: null },
       uFlowMix: { value: 0 },
     },
-    defines: { BASE_OCT: cfg().baseOct, DETAIL_OCT: cfg().detailOct },
+    defines: {
+      MAP_LEVEL: level,
+      BASE_OCT: cfg().baseOct,
+      DETAIL_OCT: cfg().detailOct,
+      SPIRAL_TC: cfg().spiral[0].toFixed(2),
+      SPIRAL: cfg().spiral[1].toFixed(2),
+    },
     depthTest: false,
     depthWrite: false,
   })
@@ -448,7 +509,7 @@ function draw(gl: THREE.WebGLRenderer, material: THREE.ShaderMaterial, target: T
 
 /** Fait avancer un jeu de coordonnées de dt secondes (ou le remet à zéro). */
 function advect(gl: THREE.WebGLRenderer, flow: Flow, time: number, dt: number) {
-  const cycle = Math.floor(time / FLOW_PERIOD + flow.offset)
+  const cycle = Math.floor(time / cfg().period + flow.offset)
   const reset = cycle !== flow.cycle
   flow.cycle = cycle
   const u = advectMaterial!.uniforms
@@ -463,7 +524,7 @@ function advect(gl: THREE.WebGLRenderer, flow: Flow, time: number, dt: number) {
 /** Poids du second jeu de coordonnées : chaque jeu pèse 0 quand il repart de
  * zéro et 1 à mi-cycle. */
 function flowMix(time: number) {
-  const phase = (time / FLOW_PERIOD) % 1
+  const phase = (time / cfg().period) % 1
   // Premier jeu : 1 - |2·phase - 1| ; second (décalé d'un demi-cycle) : le reste.
   return Math.abs(phase * 2 - 1)
 }

@@ -1,21 +1,30 @@
-import { Stars } from '@react-three/drei'
 import { Canvas } from '@react-three/fiber'
 import { Suspense, useMemo } from 'react'
 import type { GraphicsSettings } from '../../hooks/useGraphicsSettings'
 import type { Stop } from '../../hooks/useItinerary'
+import type { TrackedFlight } from '../../hooks/useFlightTracking'
 import type { GlobeLayout } from '../../hooks/useGlobeLayout'
 import type { LatLng } from '../../lib/geo'
+import type { AirTraffic as Traffic, TrafficPlane } from '../../flights'
+import { AirTraffic } from './AirTraffic'
 import { Atmosphere } from './Atmosphere'
-import { Backdrop } from './Backdrop'
 import { CameraRig, type FocusRequest } from './CameraRig'
 import { CityMarkers } from './CityMarkers'
 import { Clouds } from './Clouds'
 import { DottedEarth } from './DottedEarth'
 import { FlightArcs } from './FlightArcs'
+import { FrameLoop } from './FrameLoop'
+import { LiveFlight } from './LiveFlight'
+import { Sky } from './Sky'
 import { UserMarker } from './UserMarker'
 
 interface Props {
   stops: Stop[]
+  /** Vol suivi en direct (affiché à la place du circuit). */
+  flight: TrackedFlight | null
+  /** Tous les avions en vol, ou null si masqués. */
+  traffic: Traffic | null
+  onSelectPlane: (plane: TrafficPlane) => void
   focus: FocusRequest | null
   layout: GlobeLayout
   /** Position de l'utilisateur (centre par défaut sans étape). */
@@ -23,8 +32,14 @@ interface Props {
   graphics: GraphicsSettings
 }
 
-export function Globe({ stops, focus, layout, home, graphics }: Props) {
-  const locations = useMemo(() => stops.map((s) => s.place), [stops])
+export function Globe({ stops, flight, traffic, onSelectPlane, focus, layout, home, graphics }: Props) {
+  // Cadrage d'un vol sur sa première position : la caméra ne bouge pas à chaque mesure.
+  const firstFix = flight?.firstFix
+  const route = flight?.route
+  const locations = useMemo(() => {
+    if (!firstFix) return stops.map((s) => s.place)
+    return route ? [route.origin, firstFix, route.destination] : [firstFix]
+  }, [stops, firstFix, route])
   return (
     <Canvas
       camera={{ fov: 45, near: 0.1, far: 200, position: [0, 0, layout.distance] }}
@@ -32,16 +47,20 @@ export function Globe({ stops, focus, layout, home, graphics }: Props) {
       // nuages) coûtent par pixel, et la différence avec 2× est à peine visible.
       dpr={[1, 1.5]}
       gl={{ antialias: true, alpha: true }}
+      // Rendu piloté par FrameLoop, qui limite la cadence.
+      frameloop="never"
     >
+      <FrameLoop graphics={graphics} />
       {/* Couleurs : palette Ambre (valeur par défaut de PaletteContext). */}
       <Suspense fallback={null}>
-        <Backdrop />
-        <Stars radius={60} depth={40} count={2500} factor={2} saturation={0} fade speed={0.2} />
+        <Sky />
         <DottedEarth oceanQuality={graphics.ocean} cloudShadows={graphics.cloudsEnabled} />
         {graphics.cloudsEnabled && <Clouds quality={graphics.clouds} />}
         <Atmosphere />
         <CityMarkers stops={stops} />
         <FlightArcs stops={stops} />
+        {traffic && <AirTraffic traffic={traffic} tracked={flight?.callsign ?? null} onSelect={onSelectPlane} />}
+        {flight && <LiveFlight key={flight.callsign} flight={flight} />}
         {home && <UserMarker position={home} />}
       </Suspense>
       <CameraRig locations={locations} focus={focus} layout={layout} home={home} />
