@@ -9,7 +9,7 @@ import { GLOBE_RADIUS } from '../../lib/geo'
 import { DotField } from './DotField'
 import { createDotUniforms, DOT_GLSL, dotLod, RELIEF_FADE_GLSL, syncDotUniforms } from './dotShading'
 import { usePalette } from './palettes'
-import { CLOUD_INNER, CLOUD_OUTER, CLOUD_UV_GLSL, cloudShadowRange, cloudUniforms, syncCloudUniforms } from './cloudMap'
+import { CLOUD_INNER, CLOUD_OUTER, CLOUD_UV_GLSL, CLOUD_SHADOW_RANGE, cloudUniforms, syncCloudUniforms } from './cloudMap'
 import { SUN_VIEW_DIR, THEME } from './theme'
 import { createWaveNoise, WAVE_SIZE } from './waveNoise'
 
@@ -283,12 +283,12 @@ const oceanFragment = /* glsl */ `
       float tShadow = (uCloudMid - 1.0) / max(diffuse, 0.25);
       vec3 sp = normalize(N0 + uSunDir * tShadow);
       vec2 suv = cloudUv(sp);
-      float c = cloudTopUv(suv);
+      float c = cloudCoverUv(suv);
     #if OCEAN_Q == 2
       // Ombre adoucie : moyenne de plusieurs points autour (pénombre).
       vec2 r = vec2(0.00064 / max(sqrt(1.0 - sp.y * sp.y), 0.05), 0.00127);
-      c = (c * 2.0 + cloudTopUv(suv + vec2(r.x, 0.0)) + cloudTopUv(suv - vec2(r.x, 0.0))
-         + cloudTopUv(suv + vec2(0.0, r.y)) + cloudTopUv(suv - vec2(0.0, r.y))) / 6.0;
+      c = (c * 2.0 + cloudCoverUv(suv + vec2(r.x, 0.0)) + cloudCoverUv(suv - vec2(r.x, 0.0))
+         + cloudCoverUv(suv + vec2(0.0, r.y)) + cloudCoverUv(suv - vec2(0.0, r.y))) / 6.0;
     #endif
       cloudShadow = smoothstep(uShadowRange.x, uShadowRange.y, c);
     }
@@ -446,7 +446,7 @@ export function DottedEarth({ oceanQuality, cloudShadows, denseBorders, onDenseR
     syncCloudUniforms(u)
     syncDotUniforms(u, dotLod(camera, size.height, gl.getPixelRatio()), palette.accent, palette.shade)
     u.uCloudShadow.value = cloudShadows ? 1 : 0
-    ;(u.uShadowRange.value as THREE.Vector2).fromArray(cloudShadowRange())
+    ;(u.uShadowRange.value as THREE.Vector2).fromArray(CLOUD_SHADOW_RANGE)
     ;(u.uAccent.value as THREE.Color).set(palette.accent)
     // Hauts-fonds à la teinte de la palette ; le large n'en garde qu'une pointe.
     waterTint.set(palette.water)
