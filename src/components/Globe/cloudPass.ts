@@ -1,10 +1,11 @@
 import * as THREE from 'three'
 import { GLOBE_RADIUS } from '../../lib/geo'
-import { createCloudNoise, NOISE_SIZE } from './cloudNoise'
+import { createCloudNoise } from './cloudNoise'
+import { CLOUD_SHAPE_GLSL } from './cloudShape'
 import { CLOUD_INNER, CLOUD_OUTER, CLOUD_UV_GLSL, cloudUniforms, syncCloudUniforms } from './cloudMap'
 
 /**
- * Nuages « réalistes », rendus hors écran :
+ * Nuages en volume (niveaux équilibré et réaliste), rendus hors écran :
  * 1. raymarching à demi-résolution : à chaque image, un pixel sur quatre (la
  *    position dans chaque bloc 2 × 2 tourne) ;
  * 2. reconstitution à pleine résolution : l'image précédente est reprojetée avec
@@ -41,27 +42,19 @@ const RAY_GLSL = /* glsl */ `
 
 const marchFragment = /* glsl */ `
   precision highp sampler3D;
-  uniform sampler3D uNoise;
   uniform vec2 uJitter;
   uniform float uFrame;
   uniform float uPixelAngle;
-  uniform float uTime;
   uniform vec3 uSunDir;
   uniform vec3 uSunCol;
   uniform vec3 uAmbient;
   uniform vec3 uHaze;
   ${RAY_GLSL}
   ${CLOUD_UV_GLSL}
+  ${CLOUD_SHAPE_GLSL}
 
-  const float SHAPE_FREQ = 9.0;
-  const float DETAIL_FREQ = 37.0;
   const float EXTINCTION = 520.0;
-  const int STEPS = 22;
 
-  float remap01(float x, float lo) { return clamp((x - lo) / (1.0 - lo), 0.0, 1.0); }
-
-  // Densité : la carte donne la couverture, le bruit 3D sculpte le volume. Le
-  // bruit n'est pas transporté par le vent : il ne peut donc pas s'étirer.
   float density(vec3 p, float lod, bool fine, out float hf) {
     float r = length(p);
     hf = (r - uInner) / (uOuter - uInner);
@@ -69,22 +62,14 @@ const marchFragment = /* glsl */ `
     vec4 map = cloudMap(p / r);
     float cover = map.r;
     if (cover < 0.02) return 0.0;
-    // Nappes basses et plates, ou tours convectives.
-    float top = mix(0.42, 1.0, map.g) * mix(0.45, 1.0, cover);
+    float top = cloudCeiling(map);
     if (hf > top) return 0.0;
-    vec3 drift = vec3(uTime * 0.0006, 0.0, -uTime * 0.0004);
-    float shape = textureLod(uNoise, (p + drift) * SHAPE_FREQ, max(lod, 0.0)).r;
+    float shape = cloudMass(p, lod);
     // Le sommet suit le bruit : bosses et creux qui accrochent la lumière.
     top *= mix(0.4, 1.0, shape);
     float profile = smoothstep(0.0, 0.1, hf) * (1.0 - smoothstep(top * 0.55, top, hf));
     float d = remap01(cover * profile, (1.0 - shape) * mix(0.66, 0.84, map.g));
-    if (fine && d > 0.0) {
-      float dl = lod + 2.0; // log2(DETAIL_FREQ / SHAPE_FREQ)
-      float worley = textureLod(uNoise, (p - drift) * DETAIL_FREQ, max(dl, 0.0)).g;
-      // Filaments à la base, bourgeons au sommet.
-      float erode = mix(worley, 1.0 - worley, smoothstep(0.1, 0.45, hf));
-      d = remap01(d, erode * 0.5 * (1.0 - smoothstep(2.5, 5.0, dl)));
-    }
+    if (fine && d > 0.0) d = cloudErode(d, p, lod, hf);
     // Tours convectives aux bords francs, nappes plus diffuses et translucides.
     return min(d * mix(0.8, 2.0, map.g), 1.0);
   }
@@ -117,7 +102,7 @@ const marchFragment = /* glsl */ `
     vec3 light = vec3(0.0);
 
     if (any > 0.02) {
-      float lod = log2(max(t0 * uPixelAngle * SHAPE_FREQ * ${NOISE_SIZE.toFixed(1)}, 1.0));
+      float lod = cloudLod(t0 * uPixelAngle);
       float cosSun = dot(rd, uSunDir);
       float phase0 = mix(hg(cosSun, 0.55), hg(cosSun, -0.3), 0.5);
       float phase1 = mix(hg(cosSun, 0.28), hg(cosSun, -0.15), 0.5);
@@ -133,9 +118,13 @@ const marchFragment = /* glsl */ `
           // Épaisseur traversée vers le soleil, à pas croissants.
           float od = 0.0;
           float h2;
+        #if SUN_TAPS == 3
           od += density(p + uSunDir * 0.0013, lod, true, h2) * 0.003;
           od += density(p + uSunDir * 0.0055, lod + 0.5, false, h2) * 0.005;
           od += density(p + uSunDir * 0.0130, lod + 1.0, false, h2) * 0.010;
+        #else
+          od += d * 0.003 + density(p + uSunDir * 0.0065, lod + 0.5, false, h2) * 0.013;
+        #endif
           od *= EXTINCTION * 0.8;
           // Diffusion multiple approchée : trois octaves de plus en plus diffuses.
           float sun = 1.25 * exp(-od) * phase0 + 0.3 * exp(-od * 0.35) * phase1 + 0.13 * exp(-od * 0.1);
@@ -150,14 +139,8 @@ const marchFragment = /* glsl */ `
       }
     }
 
-    // Cirrus : voile de glace au-dessus de la couche, lu une seule fois.
-    float cirrus = mA.b;
-    if (cirrus > 0.01) {
-      // Fibres étirées, déformées par un bruit large pour qu'elles ondulent.
-      vec3 q = pA * vec3(2.6, 9.0, 2.6);
-      q += (textureLod(uNoise, pA * 2.0, 0.0).b - 0.5) * 0.7;
-      float strands = texture(uNoise, q).b * 0.5 + texture(uNoise, q * 2.7).b * 0.3 + texture(uNoise, q * 7.1).b * 0.2;
-      float a = cirrus * smoothstep(0.46, 0.68, strands) * 0.26;
+    if (mA.b > 0.01) {
+      float a = cirrusAlpha(pA, mA.b);
       vec3 col = uSunCol * 0.85 * day + uAmbient;
       light = col * a + light * (1.0 - a);
       T *= 1.0 - a;
@@ -251,6 +234,12 @@ export interface CloudLight {
   haze: THREE.Color
 }
 
+/** Finesse du calcul : pas le long du rayon, et lectures vers le soleil à chaque pas (1 ou 3). */
+export interface CloudDetail {
+  steps: number
+  sunTaps: 1 | 3
+}
+
 export class CloudPass {
   private noise: THREE.WebGL3DRenderTarget
   private march = makeTarget(1, 1)
@@ -270,7 +259,7 @@ export class CloudPass {
   private marchMaterial: THREE.ShaderMaterial
   private resolveMaterial: THREE.ShaderMaterial
 
-  constructor(gl: THREE.WebGLRenderer) {
+  constructor(gl: THREE.WebGLRenderer, detail: CloudDetail) {
     this.noise = createCloudNoise(gl)
     const ray = {
       uInvViewProj: { value: new THREE.Matrix4() },
@@ -284,6 +273,7 @@ export class CloudPass {
     this.marchMaterial = new THREE.ShaderMaterial({
       ...common,
       fragmentShader: marchFragment,
+      defines: { STEPS: detail.steps, SUN_TAPS: detail.sunTaps },
       uniforms: {
         ...ray,
         uCloudA: { value: cloudUniforms.uCloudA.value },
